@@ -68,11 +68,19 @@ type BestState struct {
 	NumTxns     uint64         // The number of txns in the block.
 	TotalTxns   uint64         // The total number of txns in the chain.
 	MedianTime  time.Time      // Median time as per CalcPastMedianTime.
+
+	// CoinbaseMaturityEndHeight is the first coinbase height the rolling
+	// coinbase maturity rule no longer covers on this chain, as
+	// chaincfg.Params.CoinbaseMaturityEndHeight finds it with this block as
+	// the tip, or math.MaxInt32 until the chain reaches the RDTS expiry. It
+	// applies to a spend in the next block.
+	CoinbaseMaturityEndHeight int32
 }
 
 // newBestState returns a new best stats instance for the given parameters.
 func newBestState(node *blockNode, blockSize, blockWeight, numTxns,
-	totalTxns uint64, medianTime time.Time) *BestState {
+	totalTxns uint64, medianTime time.Time,
+	coinbaseMaturityEndHeight int32) *BestState {
 
 	return &BestState{
 		Hash:        node.hash,
@@ -83,6 +91,8 @@ func newBestState(node *blockNode, blockSize, blockWeight, numTxns,
 		NumTxns:     numTxns,
 		TotalTxns:   totalTxns,
 		MedianTime:  medianTime,
+
+		CoinbaseMaturityEndHeight: coinbaseMaturityEndHeight,
 	}
 }
 
@@ -609,6 +619,7 @@ func (b *BlockChain) connectBlock(node *blockNode, block *btcutil.Block,
 	blockWeight := uint64(GetBlockWeight(block))
 	state := newBestState(node, blockSize, blockWeight, numTxns,
 		curTotalTxns+numTxns, CalcPastMedianTime(node),
+		coinbaseMaturityEndHeight(b.chainParams, node),
 	)
 
 	// Atomically insert info into the database.
@@ -754,7 +765,8 @@ func (b *BlockChain) disconnectBlock(node *blockNode, block *btcutil.Block, view
 	blockWeight := uint64(GetBlockWeight(prevBlock))
 	newTotalTxns := curTotalTxns - uint64(len(block.MsgBlock().Transactions))
 	state := newBestState(prevNode, blockSize, blockWeight, numTxns,
-		newTotalTxns, CalcPastMedianTime(prevNode))
+		newTotalTxns, CalcPastMedianTime(prevNode),
+		coinbaseMaturityEndHeight(b.chainParams, prevNode))
 
 	err = b.db.Update(func(dbTx database.Tx) error {
 		// Update best block state.
