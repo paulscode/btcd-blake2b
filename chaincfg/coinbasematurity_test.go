@@ -127,6 +127,31 @@ func TestMainNetReleaseHeightIsASingleCliff(t *testing.T) {
 	}
 }
 
+// TestTestNet4LongRuleMatchesKnots pins testnet4's long rule to Knots 29.5.1, where the
+// depth is derived from the schedule (release - start), as Knots'
+// long_maturity_derived_from_schedule checks.
+func TestTestNet4LongRuleMatchesKnots(t *testing.T) {
+	p := &TestNet4Params
+	if p.CoinbaseMaturityLongStartHeight != 151406 ||
+		p.CoinbaseMaturityLongEnforceHeight != 151550 ||
+		p.CoinbaseMaturityLongReleaseHeight != 154801 {
+
+		t.Errorf("heights %d/%d/%d, want 151406/151550/154801",
+			p.CoinbaseMaturityLongStartHeight,
+			p.CoinbaseMaturityLongEnforceHeight,
+			p.CoinbaseMaturityLongReleaseHeight)
+	}
+	if p.CoinbaseMaturityLong != p.CoinbaseMaturityLongReleaseHeight-p.CoinbaseMaturityLongStartHeight {
+		t.Errorf("depth %d is not release - start", p.CoinbaseMaturityLong)
+	}
+	if p.CoinbaseMaturityLong != 3395 {
+		t.Errorf("depth %d, want 3395", p.CoinbaseMaturityLong)
+	}
+	if !p.CoinbaseMaturityLongActiveAt(154800) || p.CoinbaseMaturityLongActiveAt(154801) {
+		t.Errorf("long rule should end at 154801")
+	}
+}
+
 // TestTestNet4GraceWindow covers the one case where the start and enforce heights differ,
 // which is the case a model built only from the start and release heights gets wrong: a
 // coinbase mined inside the rule's reach but spent before enforcement begins is spendable
@@ -135,14 +160,14 @@ func TestTestNet4GraceWindow(t *testing.T) {
 	const (
 		start   = 151406
 		enforce = 151550
-		release = 158111
+		release = 154801
 	)
 
 	if got := TestNet4Params.RequiredCoinbaseMaturity(start, enforce-1); got != 100 {
 		t.Errorf("inside the grace window: got %d, want 100", got)
 	}
-	if got := TestNet4Params.RequiredCoinbaseMaturity(start, enforce); got != 6705 {
-		t.Errorf("at the enforce height: got %d, want 6705", got)
+	if got := TestNet4Params.RequiredCoinbaseMaturity(start, enforce); got != 3395 {
+		t.Errorf("at the enforce height: got %d, want 3395", got)
 	}
 	if got := TestNet4Params.RequiredCoinbaseMaturity(start, release); got != 100 {
 		t.Errorf("at the release height: got %d, want 100", got)
@@ -287,8 +312,8 @@ func TestRollingCoinbaseMaturityOnlyOnMainNet(t *testing.T) {
 			t.Errorf("%s: rolling rule deployed", params.Name)
 		}
 	}
-	if got := TestNet4Params.RelayCoinbaseMaturityAt(200000); got != 6705 {
-		t.Errorf("testnet4 relay = %d, want 6705", got)
+	if got := TestNet4Params.RelayCoinbaseMaturityAt(200000); got != 3395 {
+		t.Errorf("testnet4 relay = %d, want 3395", got)
 	}
 	if got := RegressionNetParams.RelayCoinbaseMaturity(); got != 100 {
 		t.Errorf("regtest relay = %d, want 100", got)

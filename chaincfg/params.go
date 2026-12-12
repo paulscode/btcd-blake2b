@@ -825,13 +825,14 @@ var TestNet4Params = Params{
 	BIP0066Height:      1,
 	CoinbaseMaturity:   100,
 
-	// As mainnet above, but doubly provisional: this chain's activation heights
-	// have been rewritten at every release candidate so far, so treat these as
-	// good only for the candidate named there.
-	CoinbaseMaturityLong:              6705, // release - start
+	// The long rule as Knots 29.5.1 (v29.5.1.knots20260508) sets it for
+	// testnet4: release at 154801, so the depth is release - start = 3395.
+	// Earlier Knots releases used 158111 (6705). This chain's heights have
+	// been rewritten more than once, so check them against each Knots release.
+	CoinbaseMaturityLong:              3395, // release - start
 	CoinbaseMaturityLongStartHeight:   151406,
 	CoinbaseMaturityLongEnforceHeight: 151550,
-	CoinbaseMaturityLongReleaseHeight: 158111,
+	CoinbaseMaturityLongReleaseHeight: 154801,
 
 	// RDTS expires 2027-04-01 00:00:00 UTC on testnet4 (Knots 29.5.1's
 	// RdtsExpiryTime, extended from 2026-10-13). Knots runs testnet4's long
