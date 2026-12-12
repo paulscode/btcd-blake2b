@@ -22,7 +22,8 @@ import (
 //     a coinbase mined at or after its start height. The rolling rule bites on every spend
 //     from its start height on, for a coinbase mined at or after that height. Where both
 //     apply the deeper one wins, as Knots checks both. Everything else keeps the hundred
-//     block rule. RequiredCoinbaseMaturity answers this.
+//     block rule. RequiredCoinbaseMaturityWithEnd answers this, given the end height below;
+//     RequiredCoinbaseMaturity answers it for a branch that has not reached the RDTS expiry.
 //
 //   - Relay is blunter. An upgraded node requires CoinbaseMaturityLong depth of every
 //     coinbase mined before the rolling rule's start height, whatever height it was mined
@@ -45,6 +46,12 @@ import (
 // functions without an end height assume the expiry has not been reached, which is never
 // shallower than the truth: right for a wallet that cannot look, wrong for block validation
 // after the expiry, which must pass the end height.
+//
+// One difference from Knots remains: after a reorg, Knots evicts mempool spends that are
+// premature again, and btcd's mempool has never re-checked coinbase maturity after a reorg.
+// A reorg that takes the tip back below the expiry would leave spends of coinbases at or
+// above the old end height in the pool. Block templates check them again against the new
+// tip, so no invalid block is built; the pool just keeps what Knots would have dropped.
 //
 // Knots 29.5.1 names the rules differently: its CoinbaseMaturityHistorical* heights are the
 // long rule here, and its CoinbaseMaturityLong* with CoinbaseMaturityLongUntilRdts is the
