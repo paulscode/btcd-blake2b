@@ -986,7 +986,27 @@ func (b *BlockChain) checkBIP0030(node *blockNode, block *btcutil.Block, view *U
 //
 // NOTE: The transaction MUST have already been sanity checked with the
 // CheckTransactionSanity function prior to calling this function.
+//
+// It checks coinbase maturity as on a branch that has not reached the RDTS
+// expiry, which after the expiry can refuse a valid spend; anything that can
+// should call CheckTransactionInputsWithEnd.
 func CheckTransactionInputs(tx *btcutil.Tx, txHeight int32, utxoView *UtxoViewpoint, chainParams *chaincfg.Params) (int64, error) {
+	return CheckTransactionInputsWithEnd(
+		tx, txHeight, math.MaxInt32, utxoView, chainParams,
+	)
+}
+
+// CheckTransactionInputsWithEnd is CheckTransactionInputs for a transaction
+// included at txHeight on a branch whose coinbase maturity end height is
+// coinbaseMaturityEndHeight: the value chaincfg.Params.CoinbaseMaturityEndHeight
+// gives for that branch with the block before txHeight as its tip, which
+// BestState.CoinbaseMaturityEndHeight holds for the best chain. A coinbase mined
+// at or above it is not held by the rolling rule. math.MaxInt32 means the
+// branch has not reached the RDTS expiry.
+func CheckTransactionInputsWithEnd(tx *btcutil.Tx, txHeight,
+	coinbaseMaturityEndHeight int32, utxoView *UtxoViewpoint,
+	chainParams *chaincfg.Params) (int64, error) {
+
 	// Coinbase transactions have no inputs.
 	if IsCoinBase(tx) {
 		return 0, nil
@@ -1012,10 +1032,12 @@ func CheckTransactionInputs(tx *btcutil.Tx, txHeight int32, utxoView *UtxoViewpo
 
 			// Which depth is required depends on both heights: the
 			// long rule covers only coinbases mined at or after its
-			// start height, and only bites while it is active. Outside
-			// that it is the hundred blocks it has always been.
-			coinbaseMaturity := chainParams.RequiredCoinbaseMaturity(
-				originHeight, txHeight,
+			// start height, and only bites while it is active, and
+			// the rolling rule stops covering coinbases at the end
+			// height. Outside that it is the hundred blocks it has
+			// always been.
+			coinbaseMaturity := chainParams.RequiredCoinbaseMaturityWithEnd(
+				originHeight, txHeight, coinbaseMaturityEndHeight,
 			)
 			if blocksSincePrev < coinbaseMaturity {
 				str := fmt.Sprintf("tried to spend coinbase "+
@@ -1217,10 +1239,14 @@ func (b *BlockChain) checkConnectBlock(node *blockNode, block *btcutil.Block, vi
 	// still relatively cheap as compared to running the scripts) checks
 	// against all the inputs when the signature operations are out of
 	// bounds.
+	//
+	// The coinbase maturity end height comes from this block's own branch,
+	// through its parent, never from the best chain.
+	endHeight := coinbaseMaturityEndHeight(b.chainParams, node.parent)
 	var totalFees int64
 	for _, tx := range transactions {
-		txFee, err := CheckTransactionInputs(tx, node.height, view,
-			b.chainParams)
+		txFee, err := CheckTransactionInputsWithEnd(tx, node.height,
+			endHeight, view, b.chainParams)
 		if err != nil {
 			return err
 		}

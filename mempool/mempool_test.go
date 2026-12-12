@@ -6,6 +6,8 @@ package mempool
 
 import (
 	"encoding/hex"
+	"errors"
+	"math"
 	"reflect"
 	"strings"
 	"sync"
@@ -29,6 +31,10 @@ type fakeChain struct {
 	utxos          *blockchain.UtxoViewpoint
 	currentHeight  int32
 	medianTimePast time.Time
+
+	// coinbaseMaturityEndHeight is the fake chain's end height of the
+	// rolling coinbase maturity rule. Zero is taken as not reached.
+	coinbaseMaturityEndHeight int32
 }
 
 // FetchUtxoView loads utxo details about the inputs referenced by the passed
@@ -92,6 +98,25 @@ func (s *fakeChain) MedianTimePast() time.Time {
 func (s *fakeChain) SetMedianTimePast(mtp time.Time) {
 	s.Lock()
 	s.medianTimePast = mtp
+	s.Unlock()
+}
+
+// CoinbaseMaturityEndHeight returns the end height of the rolling coinbase
+// maturity rule on the fake chain, math.MaxInt32 unless one has been set.
+func (s *fakeChain) CoinbaseMaturityEndHeight() int32 {
+	s.RLock()
+	defer s.RUnlock()
+	if s.coinbaseMaturityEndHeight == 0 {
+		return math.MaxInt32
+	}
+	return s.coinbaseMaturityEndHeight
+}
+
+// SetCoinbaseMaturityEndHeight sets the fake chain's end height of the rolling
+// coinbase maturity rule.
+func (s *fakeChain) SetCoinbaseMaturityEndHeight(height int32) {
+	s.Lock()
+	s.coinbaseMaturityEndHeight = height
 	s.Unlock()
 }
 
@@ -332,6 +357,8 @@ func newPoolHarness(chainParams *chaincfg.Params) (*poolHarness, []spendableOutp
 			CalcSequenceLock: chain.CalcSequenceLock,
 			SigCache:         nil,
 			AddrIndex:        nil,
+
+			CoinbaseMaturityEndHeight: chain.CoinbaseMaturityEndHeight,
 		}),
 	}
 
@@ -1851,6 +1878,97 @@ func TestRBF(t *testing.T) {
 		})
 		if !success {
 			break
+		}
+	}
+}
+
+// TestCoinbaseMaturityRdtsExpiry checks the pool against the end height of the rolling
+// coinbase maturity rule on mainnet, taken from the tip with the spend in the next block
+// as Knots' mempool does: a coinbase at or above the end height is accepted a hundred
+// blocks deep, one below it needs the full rolling depth, and one from before the rolling
+// rule keeps its relay depth whatever the end height says.
+func TestCoinbaseMaturityRdtsExpiry(t *testing.T) {
+	t.Parallel()
+
+	params := chaincfg.MainNetParams
+	harness, _, err := newPoolHarness(&params)
+	if err != nil {
+		t.Fatalf("unable to create test pool: %v", err)
+	}
+	const (
+		end      = 1100001
+		rolling  = 25920
+		preRoll  = 979918
+		preDepth = 6480
+	)
+
+	coinbases := make(map[int32]spendableOutput)
+	for _, height := range []int32{preRoll, end - 1, end} {
+		cb, err := harness.CreateCoinbaseTx(height, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		harness.chain.utxos.AddTxOuts(cb, height)
+		coinbases[height] = txOutToSpendableOut(cb, 0)
+	}
+
+	const (
+		accept = iota
+		consensus
+		relay
+	)
+	tests := []struct {
+		name           string
+		coinbaseHeight int32
+		nextHeight     int32
+		endHeight      int32 // zero for not reached
+		want           int
+	}{
+		{"past the end, end not known", end, end + 100, 0, consensus},
+		{"past the end, one short of 100", end, end + 99, end, consensus},
+		{"past the end, 100 deep", end, end + 100, end, accept},
+		{"last covered, 100 deep", end - 1, end - 1 + 100, end, consensus},
+		{"last covered, one short", end - 1, end - 1 + rolling - 1, end, consensus},
+		{"last covered, rolling depth", end - 1, end - 1 + rolling, end, accept},
+		{"before the rolling rule, one short", preRoll, preRoll + preDepth - 1, end, relay},
+		{"before the rolling rule, at depth", preRoll, preRoll + preDepth, end, accept},
+	}
+	for _, test := range tests {
+		harness.chain.SetHeight(test.nextHeight - 1)
+		harness.chain.SetCoinbaseMaturityEndHeight(test.endHeight)
+
+		tx, err := harness.CreateSignedTx(
+			[]spendableOutput{coinbases[test.coinbaseHeight]}, 1, 1000,
+			false,
+		)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = harness.txPool.ProcessTransaction(tx, false, false, 0)
+
+		got := accept
+		var rerr RuleError
+		switch {
+		case err == nil:
+		case errors.As(err, &rerr):
+			var chainErr blockchain.RuleError
+			var txErr TxRuleError
+			switch {
+			case errors.As(rerr.Err, &chainErr) &&
+				chainErr.ErrorCode == blockchain.ErrImmatureSpend:
+				got = consensus
+			case errors.As(rerr.Err, &txErr) &&
+				txErr.RejectCode == wire.RejectNonstandard:
+				got = relay
+			default:
+				t.Fatalf("%s: unexpected rule error %v", test.name, err)
+			}
+		default:
+			t.Fatalf("%s: unexpected error %v", test.name, err)
+		}
+		if got != test.want {
+			t.Errorf("%s: got outcome %d (%v), want %d", test.name,
+				got, err, test.want)
 		}
 	}
 }

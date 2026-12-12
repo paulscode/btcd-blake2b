@@ -84,6 +84,14 @@ type Config struct {
 	// chain tip within the best chain.
 	MedianTimePast func() time.Time
 
+	// CoinbaseMaturityEndHeight defines the function to use to access the
+	// end height of the rolling coinbase maturity rule on the current best
+	// chain, as blockchain.BestState.CoinbaseMaturityEndHeight gives it. A
+	// coinbase mined at or above it needs only the ordinary maturity. When
+	// nil, the end is taken as not reached, which only ever holds a spend
+	// longer.
+	CoinbaseMaturityEndHeight func() int32
+
 	// CalcSequenceLock defines the function to use in order to generate
 	// the current sequence lock for the given transaction using the passed
 	// utxo view.
@@ -1391,6 +1399,13 @@ func (mp *TxPool) checkMempoolAcceptance(tx *btcutil.Tx,
 
 	medianTimePast := mp.cfg.MedianTimePast()
 
+	// The end height of the rolling coinbase maturity rule, from the current
+	// tip, as Knots' mempool takes it.
+	coinbaseMaturityEndHeight := int32(math.MaxInt32)
+	if mp.cfg.CoinbaseMaturityEndHeight != nil {
+		coinbaseMaturityEndHeight = mp.cfg.CoinbaseMaturityEndHeight()
+	}
+
 	// The transaction may not use any of the same outputs as other
 	// transactions already in the pool as that would ultimately result in
 	// a double spend, unless those transactions signal for RBF. This check
@@ -1466,8 +1481,9 @@ func (mp *TxPool) checkMempoolAcceptance(tx *btcutil.Tx,
 	//
 	// NOTE: this check must be performed before `validateStandardness` to
 	// make sure a nil entry is not returned from `utxoView.LookupEntry`.
-	txFee, err := blockchain.CheckTransactionInputs(
-		tx, nextBlockHeight, utxoView, mp.cfg.ChainParams,
+	txFee, err := blockchain.CheckTransactionInputsWithEnd(
+		tx, nextBlockHeight, coinbaseMaturityEndHeight, utxoView,
+		mp.cfg.ChainParams,
 	)
 	if err != nil {
 		if cerr, ok := err.(blockchain.RuleError); ok {
@@ -1482,7 +1498,9 @@ func (mp *TxPool) checkMempoolAcceptance(tx *btcutil.Tx,
 	// carry a transaction the rest of the network is going to drop. This is
 	// policy only: a block containing such a spend is still valid, which is why
 	// it is checked here and not in CheckTransactionInputs.
-	err = mp.validateCoinbaseRelayMaturity(nextBlockHeight, utxoView)
+	err = mp.validateCoinbaseRelayMaturity(
+		nextBlockHeight, coinbaseMaturityEndHeight, utxoView,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -1605,20 +1623,21 @@ func (mp *TxPool) validateSegWitDeployment(tx *btcutil.Tx) error {
 // not reached the depth an upgraded node requires before it will relay the spend.
 //
 // It is deliberately blunter than consensus: it asks only which rule the coinbase's height
-// falls under (RelayCoinbaseMaturityAt), not whether that rule is active at this height,
-// because the nodes this one has to trade transactions with do not ask either. On a network
-// where no rule is deployed this is the ordinary coinbase maturity and the check changes
-// nothing.
-func (mp *TxPool) validateCoinbaseRelayMaturity(nextBlockHeight int32,
-	utxoView *blockchain.UtxoViewpoint) error {
+// falls under (RelayCoinbaseMaturityWithEnd), not whether that rule is active at this
+// height, because the nodes this one has to trade transactions with do not ask either. The
+// one thing it does ask of the chain is the end height, from the current tip: a coinbase at
+// or above it is back on the ordinary maturity. On a network where no rule is deployed this
+// is the ordinary coinbase maturity and the check changes nothing.
+func (mp *TxPool) validateCoinbaseRelayMaturity(nextBlockHeight,
+	coinbaseMaturityEndHeight int32, utxoView *blockchain.UtxoViewpoint) error {
 
 	for outpoint, utxo := range utxoView.Entries() {
 		if utxo == nil || utxo.IsSpent() || !utxo.IsCoinBase() {
 			continue
 		}
 
-		required := mp.cfg.ChainParams.RelayCoinbaseMaturityAt(
-			utxo.BlockHeight(),
+		required := mp.cfg.ChainParams.RelayCoinbaseMaturityWithEnd(
+			utxo.BlockHeight(), coinbaseMaturityEndHeight,
 		)
 		depth := nextBlockHeight - utxo.BlockHeight()
 		if depth >= required {

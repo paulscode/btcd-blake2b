@@ -437,6 +437,23 @@ func calcMerkleRoot(txns []*wire.MsgTx) chainhash.Hash {
 func newBlock(chain *BlockChain, prev *btcutil.Block,
 	spends []*testhelper.SpendableOut) (*btcutil.Block, []*testhelper.SpendableOut, error) {
 
+	// Use a timestamp that is one second after the previous block unless
+	// this is the first block in which case the current time is used.
+	var ts time.Time
+	if prev.Height()+1 == 1 {
+		ts = time.Unix(time.Now().Unix(), 0)
+	} else {
+		ts = prev.MsgBlock().Header.Timestamp.Add(time.Second)
+	}
+
+	return newBlockWithTime(chain, prev, spends, ts)
+}
+
+// newBlockWithTime is newBlock with the given block timestamp.
+func newBlockWithTime(chain *BlockChain, prev *btcutil.Block,
+	spends []*testhelper.SpendableOut, ts time.Time) (*btcutil.Block,
+	[]*testhelper.SpendableOut, error) {
+
 	blockHeight := prev.Height() + 1
 	txns := make([]*wire.MsgTx, 0, 1+len(spends))
 
@@ -450,15 +467,6 @@ func newBlock(chain *BlockChain, prev *btcutil.Block,
 
 		spendTx := testhelper.CreateSpendTx(spend, testhelper.LowFee)
 		txns = append(txns, spendTx)
-	}
-
-	// Use a timestamp that is one second after the previous block unless
-	// this is the first block in which case the current time is used.
-	var ts time.Time
-	if blockHeight == 1 {
-		ts = time.Unix(time.Now().Unix(), 0)
-	} else {
-		ts = prev.MsgBlock().Header.Timestamp.Add(time.Second)
 	}
 
 	// Create the block. The nonce will be solved in the below code in

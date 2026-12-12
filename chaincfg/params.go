@@ -259,6 +259,18 @@ type Params struct {
 	CoinbaseMaturityRolling            int32
 	CoinbaseMaturityRollingStartHeight int32
 
+	// RdtsExpiryTime is when the RDTS deployment (BIP110, the ReducedData
+	// Temporary Softfork) expires, as Bitcoin Knots defines it: a block is
+	// past expiry when its parent's median time past is at or after this
+	// time. The zero value means no expiry is scheduled.
+	//
+	// Here it bounds the rolling coinbase maturity rule, which Knots runs
+	// with CoinbaseMaturityLongUntilRdts set: a coinbase mined in a block
+	// past expiry is back on CoinbaseMaturity, while every coinbase mined
+	// before it keeps the full rolling depth. On a network without the
+	// rolling rule it changes nothing. See coinbasematurity.go.
+	RdtsExpiryTime time.Time
+
 	// SubsidyReductionInterval is the interval of blocks before the subsidy
 	// is reduced.
 	SubsidyReductionInterval int32
@@ -371,12 +383,15 @@ var MainNetParams = Params{
 
 	// The rolling rule of Bitcoin Knots 29.4.3 (v29.4.3.knots20260508,
 	// a7c46175, consensus/tx_verify.cpp): 180 days for a coinbase from block
-	// 979919, enforced from that height, until RDTS expires. Knots returns a
-	// coinbase whose block's parent has a median time past at or after
-	// 2027-09-01 00:00 UTC to 100 blocks; that is not modeled here, so such a
-	// coinbase is held for longer, never released early.
+	// 979919, enforced from that height, until RDTS expires. Knots 29.5.1
+	// (v29.5.1.knots20260508) calls it CoinbaseMaturityLong with
+	// CoinbaseMaturityLongUntilRdts set: a coinbase whose block's parent has
+	// a median time past at or after RdtsExpiryTime is back on 100 blocks.
 	CoinbaseMaturityRolling:            180 * 144,
 	CoinbaseMaturityRollingStartHeight: 979919,
+
+	// RDTS expires 2027-09-01 00:00:00 UTC (Knots' RdtsExpiryTime).
+	RdtsExpiryTime: time.Unix(1819756800, 0),
 
 	// BLAKE2b proof of work from block 961640 (Knots v29.4.2).
 	Blake2bHeight:      961640,
@@ -810,13 +825,20 @@ var TestNet4Params = Params{
 	BIP0066Height:      1,
 	CoinbaseMaturity:   100,
 
-	// As mainnet above, but doubly provisional: this chain's activation heights
-	// have been rewritten at every release candidate so far, so treat these as
-	// good only for the candidate named there.
-	CoinbaseMaturityLong:              6705, // release - start
+	// The long rule as Knots 29.5.1 (v29.5.1.knots20260508) sets it for
+	// testnet4: release at 154801, so the depth is release - start = 3395.
+	// Earlier Knots releases used 158111 (6705). This chain's heights have
+	// been rewritten more than once, so check them against each Knots release.
+	CoinbaseMaturityLong:              3395, // release - start
 	CoinbaseMaturityLongStartHeight:   151406,
 	CoinbaseMaturityLongEnforceHeight: 151550,
-	CoinbaseMaturityLongReleaseHeight: 158111,
+	CoinbaseMaturityLongReleaseHeight: 154801,
+
+	// RDTS expires 2027-04-01 00:00:00 UTC on testnet4 (Knots 29.5.1's
+	// RdtsExpiryTime, extended from 2026-10-13). Knots runs testnet4's long
+	// rule without CoinbaseMaturityLongUntilRdts and this chain has no
+	// rolling rule, so the expiry does not touch coinbase maturity here.
+	RdtsExpiryTime: time.Unix(1806537600, 0),
 
 	SubsidyReductionInterval: 210000,
 	TargetTimespan:           time.Hour * 24 * 14, // 14 days
